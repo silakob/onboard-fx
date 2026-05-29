@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EXIM FX App v7</title>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'Sarabun','IBM Plex Sans',sans-serif;background:#F5F5F5;min-height:100vh;color:#1A1A1A;}
+input,select,textarea,button{font-family:inherit;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useRef } = React;
+
+const C = {
+  primary:"#E85D04",primaryDk:"#C24B00",primaryLt:"#FFF0E6",primaryMid:"#F4845F",
+  accent:"#FF9F43",black:"#111111",darkGray:"#2D2D2D",mid:"#555555",muted:"#888888",
+  border:"#DDDDDD",borderL:"#EEEEEE",bg:"#F5F5F5",white:"#FFFFFF",
+  success:"#1A6B3A",successBg:"#D4EDDA",danger:"#8B1A1A",dangerBg:"#FDE8E8",
+  warning:"#7A4F00",warningBg:"#FFF3CC",infoBg:"#E8F4FD",infoText:"#0A5C8A",
+  draftBg:"#FFF8E6",draftBorder:"#FFD166",draftText:"#7A5500",
+};
+const font="'Sarabun','IBM Plex Sans',sans-serif";
+const MAX_LIMIT_USD=100000;
+const MAX_SIGNATORIES=4;
+const ROLES=["Maker","Checker","Approver","Viewer"];
+const WIZARD_STEPS=["รูปแบบผู้ใช้","ข้อมูลผู้ใช้งาน","ข้อกำหนด","เอกสารแนบ","เสร็จสิ้น"];
+const STEP_ICONS=["⚙","👥","📋","📎","✓"];
+const DEFAULT_USER={firstNameTH:"",lastNameTH:"",firstNameEN:"",lastNameEN:"",idType:"บัตรประชาชน",idNo:"",position:"",email:"",role:"Maker",limit:""};
+
+const MOCK_COMPANY={
+  nameTH:"บริษัท สยามเทรดดิ้ง จำกัด",nameEN:"Siam Trading Co., Ltd.",
+  juristicId:"0105565012345",
+  contactAddress:"99/9 อาคารสยามทาวเวอร์ ชั้น 15 ถนนพระราม 1 แขวงปทุมวัน เขตปทุมวัน กรุงเทพฯ 10330",
+  registeredAddress:"123 ถนนสาทรใต้ แขวงทุ่งมหาเมฆ เขตสาทร กรุงเทพฯ 10120",
+  phone:"02-100-5678",mocCode:"01680 อสังหาริมทรัพย์",registeredDate:"15 มกราคม 2556",
+};
+
+/* ── Global draft store (simulate localStorage in-memory) ── */
+const DRAFT_STORE = { draft: null };
+
+/* ════ SHARED UI ════ */
+function TopNav({active,onSwitch}){
+  const items=[{id:"customer",label:"Customer Enroll"},{id:"superapp",label:"Super App"},{id:"admin",label:"Admin Portal"},{id:"approver",label:"Approver"},{id:"user",label:"User Enrollment"},{id:"subapp",label:"Sub App"}];
+  return(
+    <nav style={{background:C.black,borderBottom:`3px solid ${C.primary}`,padding:"0 20px",display:"flex",alignItems:"center",gap:2,height:56,position:"sticky",top:0,zIndex:100}}>
+      <div style={{display:"flex",alignItems:"center",gap:10,marginRight:18,flexShrink:0}}>
+        <div style={{width:36,height:36,borderRadius:8,background:C.primary,display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800,fontSize:17,color:C.white}}>E</div>
+        <div style={{color:C.white}}>
+          <div style={{fontSize:12,fontWeight:700}}>EXIM BANK</div>
+          <div style={{fontSize:9,color:"#AAA"}}>FX Services</div>
+        </div>
+      </div>
+      {items.map(p=>(
+        <button key={p.id} onClick={()=>onSwitch(p.id)} style={{background:active===p.id?C.primary:"transparent",color:active===p.id?C.white:"#AAA",border:"none",borderRadius:6,padding:"6px 11px",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:font,whiteSpace:"nowrap"}}>{p.label}</button>
+      ))}
+    </nav>
+  );
+}
+
+function Card({children,style}){return <div style={{background:C.white,borderRadius:12,border:`1px solid ${C.border}`,padding:24,marginBottom:16,...style}}>{children}</div>;}
+function STitle({children,sub}){return <div style={{marginBottom:18}}><h2 style={{margin:0,fontSize:17,fontWeight:800,color:C.black}}>{children}</h2>{sub&&<p style={{margin:"4px 0 0",fontSize:12,color:C.muted}}>{sub}</p>}</div>;}
+
+function Badge({status}){
+  const map={pending_verify:{label:"รอตรวจสอบ",bg:C.warningBg,color:C.warning},pending_approve:{label:"รอ Approver",bg:C.infoBg,color:C.infoText},approved:{label:"อนุมัติแล้ว",bg:C.successBg,color:C.success},rework:{label:"ขอแก้ไขเพิ่มเติม",bg:C.dangerBg,color:C.danger},draft:{label:"แบบร่าง",bg:C.draftBg,color:C.draftText}};
+  const s=map[status]||{label:status,bg:C.borderL,color:C.mid};
+  return <span style={{background:s.bg,color:s.color,fontSize:11,fontWeight:700,padding:"3px 10px",borderRadius:20,whiteSpace:"nowrap"}}>{s.label}</span>;
+}
+function RoleBadge({role}){
+  const m={Maker:{bg:"#FFF0E6",color:C.primaryDk},Checker:{bg:"#FFF8E6",color:"#7A5500"},Approver:{bg:"#E8F5E8",color:C.success},Viewer:{bg:"#E8F0FF",color:"#1A3A8A"}};
+  const c=m[role]||{bg:C.borderL,color:C.mid};
+  return <span style={{background:c.bg,color:c.color,fontSize:11,fontWeight:700,padding:"3px 10px",borderRadius:20}}>{role}</span>;
+}
+function BtnPrimary({children,onClick,disabled,style}){return <button onClick={onClick} disabled={disabled} style={{background:disabled?"#BBBBBB":C.primary,color:C.white,border:"none",borderRadius:8,padding:"11px 24px",fontSize:14,fontWeight:700,cursor:disabled?"not-allowed":"pointer",fontFamily:font,...style}}>{children}</button>;}
+function BtnBlack({children,onClick,style}){return <button onClick={onClick} style={{background:C.black,color:C.white,border:"none",borderRadius:8,padding:"11px 24px",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:font,...style}}>{children}</button>;}
+function BtnOutline({children,onClick,style}){return <button onClick={onClick} style={{background:"transparent",color:C.primary,border:`1.5px solid ${C.primary}`,borderRadius:8,padding:"10px 22px",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:font,...style}}>{children}</button>;}
+function BtnDraft({children,onClick,style}){return <button onClick={onClick} style={{background:C.draftBg,color:C.draftText,border:`1.5px solid ${C.draftBorder}`,borderRadius:8,padding:"10px 18px",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:font,...style}}>{children}</button>;}
+
+function Inp({label,value,onChange,placeholder,type="text",readOnly,suffix,required,min,max}){
+  return(
+    <div style={{marginBottom:14}}>
+      {label&&<label style={{display:"block",fontSize:11,fontWeight:700,color:C.mid,marginBottom:4,textTransform:"uppercase",letterSpacing:"0.5px"}}>{label}{required&&<span style={{color:C.danger,marginLeft:3}}>*</span>}</label>}
+      <div style={{position:"relative",display:"flex",alignItems:"center"}}>
+        <input type={type} value={value} onChange={onChange} placeholder={placeholder} readOnly={readOnly} min={min} max={max}
+          style={{display:"block",width:"100%",padding:"9px 14px",borderRadius:8,border:`1.5px solid ${readOnly?C.borderL:C.border}`,fontSize:13,color:C.black,background:readOnly?"#FAFAFA":C.white,boxSizing:"border-box",fontFamily:font,outline:"none",paddingRight:suffix?52:14}}/>
+        {suffix&&<span style={{position:"absolute",right:12,fontSize:11,fontWeight:700,color:C.muted}}>{suffix}</span>}
+      </div>
+    </div>
+  );
+}
+function Sel({label,value,onChange,options,disabled,required}){
+  return(
+    <div style={{marginBottom:14}}>
+      {label&&<label style={{display:"block",fontSize:11,fontWeight:700,color:C.mid,marginBottom:4,textTransform:"uppercase",letterSpacing:"0.5px"}}>{label}{required&&<span style={{color:C.danger,marginLeft:3}}>*</span>}</label>}
+      <select value={value} onChange={onChange} disabled={disabled} style={{display:"block",width:"100%",padding:"9px 14px",borderRadius:8,border:`1.5px solid ${disabled?C.borderL:C.border}`,fontSize:13,color:disabled?C.muted:C.black,background:disabled?"#FAFAFA":C.white,boxSizing:"border-box",fontFamily:font,outline:"none",cursor:disabled?"not-allowed":"pointer"}}>
+        {options.map(o=><option key={o.value||o} value={o.value||o}>{o.label||o}</option>)}
+      </select>
+    </div>
+  );
+}
+function OtpInput({value,onChange}){
+  const r0=useRef(),r1=useRef(),r2=useRef(),r3=useRef(),r4=useRef(),r5=useRef();
+  const refs=[r0,r1,r2,r3,r4,r5];const len=6;
+  const digits=((value||"")+"      ").slice(0,len).split("");
+  const hc=(i,e)=>{const v=e.target.value.replace(/\D/g,"");if(!v)return;const a=digits.map(d=>d.trim());a[i]=v.slice(-1);onChange(a.join("").trim());if(i<len-1)refs[i+1].current?.focus();};
+  const hk=(i,e)=>{if(e.key==="Backspace"){const a=digits.map(d=>d.trim());if(a[i]){a[i]="";onChange(a.join("").replace(/\s/g,""));}else if(i>0){refs[i-1].current?.focus();const a2=digits.map(d=>d.trim());a2[i-1]="";onChange(a2.join("").replace(/\s/g,""));}}};
+  return(
+    <div style={{display:"flex",gap:10,justifyContent:"center",margin:"24px 0"}}>
+      {digits.map((d,i)=>{const f=d.trim()!=="";return(
+        <input key={i} ref={refs[i]} type="text" inputMode="numeric" maxLength={1} value={d.trim()}
+          onChange={e=>hc(i,e)} onKeyDown={e=>hk(i,e)}
+          style={{width:48,height:58,textAlign:"center",fontSize:26,fontWeight:700,border:`2px solid ${f?C.primary:C.border}`,borderRadius:10,color:C.black,background:f?C.primaryLt:C.white,fontFamily:font,outline:"none"}}/>
+      );})}
+    </div>
+  );
+}
+function IdTypeSelector({value,onChange}){
+  return(
+    <div style={{marginBottom:14}}>
+      <label style={{display:"block",fontSize:11,fontWeight:700,color:C.mid,marginBottom:6,textTransform:"uppercase",letterSpacing:"0.5px"}}>ประเภทเอกสาร<span style={{color:C.danger,marginLeft:3}}>*</span></label>
+      <div style={{display:"flex",gap:10}}>
+        {["บัตรประชาชน","หนังสือเดินทาง"].map(t=>(
+          <label key={t} onClick={()=>onChange(t)} style={{display:"flex",alignItems:"center",gap:8,border:`1.5px solid ${value===t?C.primary:C.border}`,borderRadius:8,padding:"9px 16px",cursor:"pointer",background:value===t?C.primaryLt:C.white,flex:1}}>
+            <div style={{width:16,height:16,borderRadius:"50%",border:`2px solid ${value===t?C.primary:C.border}`,background:value===t?C.primary:"transparent",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+              {value===t&&<div style={{width:6,height:6,borderRadius:"50%",background:C.white}}/>}
+            </div>
+            <span style={{fontSize:13,fontWeight:value===t?700:500,color:value===t?C.primary:C.mid}}>{t==="บัตรประชาชน"?"🪪 บัตรประชาชน":"📗 หนังสือเดินทาง"}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+function StepBar({current,total,steps}){
+  const pct=Math.round((current/(total-1))*100);
+  return(
+    <div style={{marginBottom:24}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+        <div style={{display:"flex",alignItems:"center",gap:8}}>
+          <span style={{fontSize:11,fontWeight:700,color:C.muted}}>ขั้นตอนที่</span>
+          <span style={{fontSize:24,fontWeight:800,color:C.primary,lineHeight:1}}>{current+1}</span>
+          <span style={{fontSize:11,color:C.muted}}>จาก {total}</span>
+          <span style={{fontSize:11,color:C.white,background:C.black,borderRadius:20,padding:"3px 12px",fontWeight:700}}>{steps[current]}</span>
+        </div>
+        <span style={{fontSize:11,fontWeight:700,color:C.primary}}>{pct}%</span>
+      </div>
+      <div style={{height:4,background:C.borderL,borderRadius:4,marginBottom:10,overflow:"hidden"}}>
+        <div style={{height:"100%",borderRadius:4,background:`linear-gradient(90deg,${C.black},${C.primary})`,width:`${pct}%`,transition:"width 0.3s"}}/>
+      </div>
+      <div style={{display:"flex",gap:4}}>
+        {Array.from({length:total}).map((_,i)=>{
+          const done=i<current,active=i===current;
+          return(
+            <div key={i} style={{flex:1,display:"flex",justifyContent:"center"}}>
+              <div style={{width:active?34:24,height:active?34:24,borderRadius:"50%",background:done?C.primary:active?C.black:C.borderL,display:"flex",alignItems:"center",justifyContent:"center",fontSize:active?14:10,color:done||active?C.white:C.muted,fontWeight:700,boxShadow:active?`0 0 0 4px ${C.primaryLt}`:"none",transition:"all 0.2s"}}>
+                {done?"✓":STEP_ICONS[i]||i+1}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+function EnrollHeader({stage}){
+  const labels=["Email","ยืนยัน OTP","ค้นหาบริษัท","ยืนยันข้อมูล"];
+  return(
+    <div style={{background:C.black,borderRadius:12,padding:"16px 22px",marginBottom:20,color:C.white,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
+      <div>
+        <div style={{fontSize:9,color:"#AAA",fontWeight:700,letterSpacing:"1px"}}>EXIM BANK · FX SERVICES</div>
+        <div style={{fontSize:17,fontWeight:800,marginTop:2}}>สมัครใช้บริการ Forward Contract Online</div>
+      </div>
+      <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+        {labels.map((l,i)=>(
+          <div key={i} style={{display:"flex",alignItems:"center",gap:4}}>
+            <div style={{width:22,height:22,borderRadius:"50%",background:i<stage?C.primary:i===stage?C.white:C.darkGray,display:"flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:800,color:i<stage?C.white:i===stage?C.black:"#888"}}>
+              {i<stage?"✓":i+1}
+            </div>
+            <span style={{fontSize:10,color:i<=stage?C.white:"#888",fontWeight:i===stage?700:400}}>{l}</span>
+            {i<labels.length-1&&<span style={{color:"#555",fontSize:12,marginLeft:2}}>›</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+function LoginScreen({title,subtitle,icon,hint,fields,onLogin}){
+  const [vals,setVals]=useState({});
+  const set=(k,v)=>setVals(p=>({...p,[k]:v}));
+  const ready=fields.every(f=>(vals[f.key]||"").length>=(f.min||1));
+  return(
+    <div style={{minHeight:"calc(100vh - 59px)",background:C.black,display:"flex",alignItems:"center",justifyContent:"center",padding:24}}>
+      <div style={{background:C.white,borderRadius:16,padding:"36px 32px",width:"100%",maxWidth:400}}>
+        <div style={{textAlign:"center",marginBottom:28}}>
+          <div style={{width:58,height:58,borderRadius:14,background:C.primary,display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:28,marginBottom:12}}>{icon}</div>
+          <h2 style={{margin:0,fontSize:20,fontWeight:800,color:C.black}}>{title}</h2>
+          <p style={{margin:"6px 0 0",fontSize:13,color:C.muted}}>{subtitle}</p>
+        </div>
+        {fields.map(f=><Inp key={f.key} label={f.label} type={f.type||"text"} value={vals[f.key]||""} onChange={e=>set(f.key,e.target.value)} placeholder={f.placeholder}/>)}
+        {hint&&<div style={{background:C.primaryLt,border:`1px solid ${C.primaryMid}`,borderRadius:8,padding:"9px 12px",marginBottom:14,fontSize:12,color:C.primaryDk}}>💡 {hint}</div>}
+        <BtnPrimary onClick={()=>ready&&onLogin(vals)} disabled={!ready} style={{width:"100%"}}>เข้าสู่ระบบ →</BtnPrimary>
+      </div>
+    </div>
+  );
+}
+
+/* ── Save Draft Toast ── */
+function SavedToast({show}){
+  if(!show) return null;
+  return(
+    <div style={{position:"fixed",bottom:28,left:"50%",transform:"translateX(-50%)",background:C.black,color:C.white,borderRadius:10,padding:"12px 24px",fontSize:13,fontWeight:700,zIndex:999,display:"flex",alignItems:"center",gap:10,boxShadow:"0 4px 20px rgba(0,0,0,0.3)"}}>
+      <span style={{fontSize:18}}>💾</span> บันทึกแบบร่างเรียบร้อยแล้ว
+    </div>
+  );
+}
+
+/* ── Signature Preview ── */
+function SignatureBoxes({count}){
+  const n=Math.min(Math.max(Number(count)||0,0),MAX_SIGNATORIES);
+  if(n===0) return null;
+  return(
+    <div style={{marginTop:14,background:"#FAFAFA",borderRadius:10,border:`1px dashed ${C.border}`,padding:"14px 16px"}}>
+      <div style={{fontSize:11,fontWeight:700,color:C.muted,marginBottom:10,textTransform:"uppercase",letterSpacing:"0.5px"}}>Preview แบบฟอร์ม — ช่องลายเซ็น ({n} ช่อง)</div>
+      <div style={{display:"grid",gridTemplateColumns:n>=3?"1fr 1fr 1fr":n===2?"1fr 1fr":"1fr",gap:10}}>
+        {Array.from({length:n}).map((_,i)=>(
+          <div key={i} style={{background:C.white,border:`1px solid ${C.border}`,borderRadius:8,padding:"12px 14px",textAlign:"center"}}>
+            <div style={{height:40,borderBottom:`1px solid ${C.border}`,marginBottom:6}}></div>
+            <div style={{fontSize:10,color:C.muted,fontWeight:600}}>ผู้มีอำนาจลงนาม {i+1}</div>
+            <div style={{height:20,borderBottom:`1px dashed ${C.borderL}`,marginTop:4,marginBottom:2}}></div>
+            <div style={{fontSize:9,color:C.borderL}}>วันที่</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CustomerPortal({onSwitchPortal}){
+  const [stage,setStage]=useState(0);
+  const [wizStep,setWizStep]=useState(0);
+  const [email,setEmail]=useState("somchai@siamtrading.com");
+  const [otp,setOtp]=useState("");
+  const [juristicId,setJurId]=useState("");
+  const [userMode,setUserMode]=useState("");
+  const [formDownloaded,setFD]=useState(false);
+  const [signatoryCount,setSignatoryCount]=useState("");
+  const [users,setUsers]=useState([{...DEFAULT_USER}]);
+  const [showToast,setShowToast]=useState(false);
+  const addUser=()=>setUsers(u=>[...u,{...DEFAULT_USER}]);
+  const removeUser=i=>setUsers(u=>u.filter((_,idx)=>idx!==i));
+  const updUser=(i,k,v)=>setUsers(u=>u.map((r,idx)=>idx===i?{...r,[k]:v}:r));
+
+  useState(()=>{
+    if(DRAFT_STORE.draft && DRAFT_STORE.draft.status==="draft"){
+      const d=DRAFT_STORE.draft;
+      setStage(4);
+      setWizStep(d.wizStep||0);
+      setUserMode(d.userMode||"");
+      setUsers(d.users||[{...DEFAULT_USER}]);
+      setSignatoryCount(d.signatoryCount||"");
+      setFD(d.formDownloaded||false);
+    }
+  });
+
+  const saveDraft=(step)=>{
+    DRAFT_STORE.draft={
+      id:"FX-DRAFT-001",company:MOCK_COMPANY.nameEN,
+      submitted:`บันทึก ${new Date().toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit"})} น.`,
+      status:"draft",wizStep:step,userMode,users,signatoryCount,formDownloaded,
+      timeline:[
+        {label:"ส่งคำขอ",date:"—",done:false},
+        {label:"เจ้าหน้าที่ตรวจสอบ",date:"—",done:false},
+        {label:"Approver พิจารณา",date:"—",done:false},
+        {label:"ส่ง Invite ผู้ใช้",date:"—",done:false},
+      ],reworkNote:null,
+    };
+    setShowToast(true);
+    setTimeout(()=>setShowToast(false),2500);
+  };
+
+  if(stage===0) return(
+    <div style={{maxWidth:740,margin:"0 auto",padding:"28px 20px"}}>
+      <SavedToast show={showToast}/>
+      <EnrollHeader stage={0}/>
+      <Card>
+        <STitle sub="กรอก email ที่ลงทะเบียนไว้กับ EXIM Bank">Email ผู้ขอใช้บริการ</STitle>
+        <Inp label="Email Address" value={email} onChange={e=>setEmail(e.target.value)} placeholder="email@company.com" type="email" required/>
+        <BtnPrimary onClick={()=>setStage(1)} disabled={!email} style={{width:"100%",marginTop:4}}>ส่ง OTP →</BtnPrimary>
+      </Card>
+    </div>
+  );
+
+  if(stage===1) return(
+    <div style={{maxWidth:740,margin:"0 auto",padding:"28px 20px"}}>
+      <SavedToast show={showToast}/>
+      <EnrollHeader stage={1}/>
+      <Card>
+        <STitle sub={`OTP 6 หลักถูกส่งไปยัง ${email}`}>ยืนยัน OTP</STitle>
+        <OtpInput value={otp} onChange={setOtp}/>
+        <div style={{background:C.primaryLt,border:`1px solid ${C.primaryMid}`,borderRadius:8,padding:"9px 12px",marginBottom:14,fontSize:12,color:C.primaryDk}}>💡 Demo: กรอก OTP ใดก็ได้ 6 หลัก</div>
+        <BtnPrimary onClick={()=>setStage(2)} disabled={otp.replace(/\s/g,"").length<6} style={{width:"100%"}}>ยืนยัน OTP →</BtnPrimary>
+      </Card>
+    </div>
+  );
+
+  if(stage===2) return(
+    <div style={{maxWidth:740,margin:"0 auto",padding:"28px 20px"}}>
+      <SavedToast show={showToast}/>
+      <EnrollHeader stage={2}/>
+      <Card>
+        <STitle sub="กรอกเลขทะเบียนนิติบุคคล 13 หลัก">ค้นหาข้อมูลบริษัท</STitle>
+        <Inp label="เลขทะเบียนนิติบุคคล" value={juristicId}
+          onChange={e=>setJurId(e.target.value.replace(/\D/g,"").slice(0,13))}
+          placeholder="0 0000 00000 00 0" required/>
+        <div style={{background:C.infoBg,border:`1px solid #B8D9F0`,borderRadius:8,padding:"9px 12px",marginBottom:14,fontSize:12,color:C.infoText}}>
+          ℹ️ ระบบจะดึงข้อมูลบริษัทจากฐานข้อมูล CRM อัตโนมัติ
+        </div>
+        <BtnPrimary onClick={()=>setStage(3)} disabled={juristicId.length<13} style={{width:"100%"}}>🔍 ค้นหา →</BtnPrimary>
+      </Card>
+    </div>
+  );
+
+  if(stage===3) return(
+    <div style={{maxWidth:740,margin:"0 auto",padding:"28px 20px"}}>
+      <SavedToast show={showToast}/>
+      <EnrollHeader stage={3}/>
+      <Card>
+        <STitle sub="ตรวจสอบข้อมูลบริษัทและยืนยันความถูกต้อง">ยืนยันข้อมูลบริษัท</STitle>
+        <div style={{background:"#FAFAFA",borderRadius:10,border:`1px solid ${C.borderL}`,padding:"14px 18px",marginBottom:10}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.primary,marginBottom:10,textTransform:"uppercase",letterSpacing:"0.5px"}}>ข้อมูลทั่วไป</div>
+          {[["ชื่อบริษัท (ไทย)",MOCK_COMPANY.nameTH],["Company Name (EN)",MOCK_COMPANY.nameEN],["เลขทะเบียนนิติบุคคล",MOCK_COMPANY.juristicId],["วันที่จดทะเบียน",MOCK_COMPANY.registeredDate]].map(([k,v])=>(
+            <div key={k} style={{display:"flex",borderBottom:`1px solid ${C.borderL}`,padding:"7px 0",gap:12}}>
+              <span style={{fontSize:11,color:C.muted,minWidth:180,fontWeight:600,flexShrink:0}}>{k}</span>
+              <span style={{fontSize:13,color:C.black,fontWeight:600}}>{v}</span>
+            </div>
+          ))}
+        </div>
+        <div style={{background:"#FAFAFA",borderRadius:10,border:`1px solid ${C.borderL}`,padding:"14px 18px",marginBottom:10}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.primary,marginBottom:8,textTransform:"uppercase",letterSpacing:"0.5px"}}>ประเภทธุรกิจ</div>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <div style={{background:C.primaryLt,color:C.primaryDk,borderRadius:6,padding:"4px 10px",fontSize:11,fontWeight:700}}>MOC Code</div>
+            <span style={{fontSize:13,color:C.black,fontWeight:600}}>{MOCK_COMPANY.mocCode}</span>
+          </div>
+        </div>
+        <div style={{background:"#FAFAFA",borderRadius:10,border:`1px solid ${C.borderL}`,padding:"14px 18px",marginBottom:10}}>
+          <div style={{fontSize:11,fontWeight:700,color:C.primary,marginBottom:8,textTransform:"uppercase",letterSpacing:"0.5px"}}>📍 ที่อยู่ที่ติดต่อ</div>
+          <p style={{margin:0,fontSize:13,color:C.black,lineHeight:1.7}}>{MOCK_COMPANY.contactAddress}</p>
+          <div style={{marginTop:6,fontSize:11,color:C.muted}}>โทรศัพท์: {MOCK_COMPANY.phone}</div>
+        </div>
+        <div style={{background:"#FAFAFA",borderRadius:10,border:`1px solid ${C.borderL}`,padding:"14px 18px",marginBottom:18}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+            <div style={{fontSize:11,fontWeight:700,color:C.primary,textTransform:"uppercase",letterSpacing:"0.5px"}}>🏛 ที่อยู่จดทะเบียนตามหนังสือรับรอง</div>
+            <span style={{fontSize:10,background:C.borderL,color:C.muted,padding:"2px 8px",borderRadius:20,fontWeight:700}}>DBD</span>
+          </div>
+          <p style={{margin:0,fontSize:13,color:C.black,lineHeight:1.7}}>{MOCK_COMPANY.registeredAddress}</p>
+        </div>
+        <BtnPrimary onClick={()=>setStage(4)} style={{width:"100%"}}>ยืนยันข้อมูล & เริ่มสมัคร →</BtnPrimary>
+      </Card>
+    </div>
+  );
+
+  const WizHeader=()=>(
+    <div style={{background:C.black,borderRadius:12,padding:"16px 22px",marginBottom:24,color:C.white,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+      <div>
+        <div style={{fontSize:9,color:"#AAA",fontWeight:700,letterSpacing:"1px"}}>EXIM BANK · FX SERVICES</div>
+        <div style={{fontSize:17,fontWeight:800,marginTop:2}}>สมัครใช้บริการ Forward Contract Online</div>
+      </div>
+      <div style={{background:"rgba(255,255,255,0.1)",borderRadius:8,padding:"6px 12px",fontSize:11,color:"rgba(255,255,255,0.8)"}}>{MOCK_COMPANY.nameEN}</div>
+    </div>
+  );
+
+  const DraftBar=({step})=>(
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:C.draftBg,border:`1px solid ${C.draftBorder}`,borderRadius:8,padding:"9px 14px",marginBottom:14}}>
+      <span style={{fontSize:12,color:C.draftText,fontWeight:600}}>💾 บันทึกแบบร่างได้ทุกเมื่อ — กลับมากรอกต่อได้ใน Super App</span>
+      <BtnDraft onClick={()=>saveDraft(step)} style={{padding:"6px 14px",fontSize:12}}>บันทึกแบบร่าง</BtnDraft>
+    </div>
+  );
+
+  const renderWizard=()=>{
+    switch(wizStep){
+      case 0: return(
+        <>
+          <STitle sub="เลือกรูปแบบการใช้งาน FX ของบริษัท">รูปแบบการทำรายการ</STitle>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:20}}>
+            {[
+              {id:"single",icon:"👤",title:"Single User",desc:"ผู้ใช้งานคนเดียว ไม่แยก Role",detail:"Role = Maker อัตโนมัติ",color:C.primaryLt,accent:C.primary},
+              {id:"multiple",icon:"👥",title:"Multiple User",desc:"หลายผู้ใช้ กำหนด Role ได้เอง",detail:"Maker · Checker · Approver · Viewer",color:"#F0F0F0",accent:C.black},
+            ].map(m=>(
+              <div key={m.id} onClick={()=>setUserMode(m.id)} style={{border:`2px solid ${userMode===m.id?m.accent:C.border}`,borderRadius:14,padding:"20px 16px",cursor:"pointer",background:userMode===m.id?m.color:C.white,textAlign:"center",position:"relative",transition:"all 0.15s"}}>
+                {userMode===m.id&&<div style={{position:"absolute",top:10,right:10,width:20,height:20,borderRadius:"50%",background:m.accent,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,color:C.white,fontWeight:700}}>✓</div>}
+                <div style={{fontSize:36,marginBottom:8}}>{m.icon}</div>
+                <div style={{fontWeight:800,fontSize:15,color:C.black,marginBottom:4}}>{m.title}</div>
+                <div style={{fontSize:12,color:C.mid,marginBottom:8}}>{m.desc}</div>
+                <div style={{fontSize:10,fontWeight:700,color:userMode===m.id?m.accent:C.muted,background:userMode===m.id?C.white:C.bg,borderRadius:20,padding:"3px 10px",display:"inline-block"}}>{m.detail}</div>
+              </div>
+            ))}
+          </div>
+          <BtnPrimary onClick={()=>setWizStep(1)} disabled={!userMode} style={{width:"100%"}}>ดำเนินการต่อ →</BtnPrimary>
+        </>
+      );
+      case 1: return(
+        <>
+          <STitle sub={`ระบุข้อมูลผู้ใช้งาน — วงเงินสูงสุดต่อคน ${MAX_LIMIT_USD.toLocaleString()} USD`}>ข้อมูลผู้ใช้งาน</STitle>
+          <DraftBar step={1}/>
+          <div style={{background:C.infoBg,border:`1px solid #B8D9F0`,borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:12,color:C.infoText}}>
+            ℹ️ วงเงินสูงสุด = <strong>{MAX_LIMIT_USD.toLocaleString()} USD</strong> ต่อ User{userMode==="single"&&" · Single User: Role lock เป็น Maker"}
+          </div>
+          {users.map((u,i)=>{
+            const limitOver=u.limit&&Number(u.limit)>MAX_LIMIT_USD;
+            return(
+              <div key={i} style={{background:C.white,borderRadius:12,border:`1.5px solid ${limitOver?C.danger:C.border}`,padding:"16px 18px",marginBottom:12}}>
+                <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+                  <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <div style={{width:28,height:28,borderRadius:"50%",background:C.primaryLt,color:C.primaryDk,display:"flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:800}}>{i+1}</div>
+                    <span style={{fontWeight:700,fontSize:13,color:C.mid}}>ผู้ใช้งาน #{i+1}</span>
+                    <RoleBadge role={u.role}/>
+                  </div>
+                  {users.length>1&&<button onClick={()=>removeUser(i)} style={{background:"none",border:"none",color:C.danger,cursor:"pointer",fontSize:12,fontWeight:700}}>✕ ลบ</button>}
+                </div>
+                <IdTypeSelector value={u.idType} onChange={v=>updUser(i,"idType",v)}/>
+                <Inp label={u.idType==="บัตรประชาชน"?"เลขบัตรประชาชน":"เลขหนังสือเดินทาง"} value={u.idNo}
+                  onChange={e=>updUser(i,"idNo",e.target.value.replace(/[^A-Za-z0-9]/g,"").slice(0,u.idType==="บัตรประชาชน"?13:9))}
+                  placeholder={u.idType==="บัตรประชาชน"?"XXXXXXXXXXXXX":"AA1234567"} required/>
+                <div style={{marginBottom:4}}>
+                  <label style={{display:"block",fontSize:11,fontWeight:700,color:C.mid,marginBottom:4,textTransform:"uppercase",letterSpacing:"0.5px"}}>ชื่อ-นามสกุล (ภาษาไทย)<span style={{color:C.danger,marginLeft:3}}>*</span></label>
+                  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                    <Inp label="" value={u.firstNameTH} onChange={e=>updUser(i,"firstNameTH",e.target.value)} placeholder="ชื่อ"/>
+                    <Inp label="" value={u.lastNameTH} onChange={e=>updUser(i,"lastNameTH",e.target.value)} placeholder="นามสกุล"/>
+                  </div>
+                </div>
+                <div style={{marginBottom:4}}>
+                  <label style={{display:"block",fontSize:11,fontWeight:700,color:C.mid,marginBottom:4,textTransform:"uppercase",letterSpacing:"0.5px"}}>Name (English)</label>
+                  <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+                    <Inp label="" value={u.firstNameEN} onChange={e=>updUser(i,"firstNameEN",e.target.value)} placeholder="First Name"/>
+                    <Inp label="" value={u.lastNameEN} onChange={e=>updUser(i,"lastNameEN",e.target.value)} placeholder="Last Name"/>
+                  </div>
+                </div>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 140px 200px",gap:10}}>
+                  <Inp label="ตำแหน่ง" value={u.position} onChange={e=>updUser(i,"position",e.target.value)} placeholder="ผู้จัดการฝ่ายการเงิน"/>
+                  <Sel label="Role" value={u.role} onChange={e=>updUser(i,"role",e.target.value)} disabled={userMode==="single"} options={ROLES}/>
+                  <div>
+                    <Inp label="วงเงินสูงสุด (USD)" value={u.limit} onChange={e=>updUser(i,"limit",e.target.value.replace(/\D/g,""))} placeholder={`≤ ${MAX_LIMIT_USD.toLocaleString()}`} suffix="USD"/>
+                    {limitOver&&<div style={{marginTop:-10,marginBottom:6,fontSize:11,color:C.danger,fontWeight:700}}>⚠️ เกินวงเงินสูงสุด</div>}
+                  </div>
+                </div>
+                <Inp label="Email" value={u.email} onChange={e=>updUser(i,"email",e.target.value)} placeholder="email@company.com" required/>
+                <div style={{background:C.bg,borderRadius:8,padding:"6px 12px",fontSize:11,color:C.mid}}>
+                  {u.role==="Maker"&&"📝 Maker — สร้างและส่งรายการ Forward Contract"}
+                  {u.role==="Checker"&&"🔍 Checker — ตรวจสอบก่อนส่ง Approver"}
+                  {u.role==="Approver"&&"✅ Approver — อนุมัติรายการขั้นสุดท้าย"}
+                  {u.role==="Viewer"&&"👁 Viewer — ดูรายการและ Report อย่างเดียว"}
+                </div>
+              </div>
+            );
+          })}
+          <button onClick={addUser} style={{display:"flex",alignItems:"center",gap:8,background:C.primaryLt,color:C.primary,border:`1.5px dashed ${C.primary}`,borderRadius:8,padding:"10px",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:font,width:"100%",justifyContent:"center",marginBottom:14}}>+ เพิ่มผู้ใช้งาน</button>
+          <div style={{display:"flex",gap:10}}>
+            <BtnOutline onClick={()=>setWizStep(0)} style={{flex:1}}>← ย้อนกลับ</BtnOutline>
+            <BtnPrimary onClick={()=>setWizStep(2)} style={{flex:2}} disabled={users.some(u=>!u.idNo||!u.firstNameTH||!u.email||(u.limit&&Number(u.limit)>MAX_LIMIT_USD))}>ดำเนินการต่อ →</BtnPrimary>
+          </div>
+        </>
+      );
+      case 2: return(
+        <>
+          <STitle sub="กรุณาอ่านข้อกำหนดและเงื่อนไขก่อนดำเนินการต่อ">ข้อกำหนดและเงื่อนไข</STitle>
+          <DraftBar step={2}/>
+          <div style={{border:`1.5px solid ${C.border}`,borderRadius:10,height:280,overflowY:"auto",padding:"16px 18px",fontSize:12.5,lineHeight:1.9,color:C.mid,background:"#FAFAFA",marginBottom:14}}>
+            <p><strong style={{color:C.black}}>1. ขอบเขตการให้บริการ</strong><br/>EXIM Bank ให้บริการทำธุรกรรม Forward Contract ผ่านช่องทางออนไลน์แก่ลูกค้านิติบุคคล</p>
+            <p><strong style={{color:C.black}}>2. การรักษาความปลอดภัย</strong><br/>ผู้ใช้งานมีหน้าที่รักษาความลับของ Username Password และ OTP ห้ามเปิดเผยแก่บุคคลอื่น</p>
+            <p><strong style={{color:C.black}}>3. วงเงินและข้อจำกัด</strong><br/>การทำรายการต้องไม่เกินวงเงินที่ได้รับอนุมัติต่อรายการ และต้องเป็นไปตามกฎระเบียบ ธนาคารแห่งประเทศไทย</p>
+            <p><strong style={{color:C.black}}>4. ความรับผิดชอบ</strong><br/>บริษัทยืนยันว่าผู้มีอำนาจลงนามได้อ่านและยอมรับข้อตกลงนี้</p>
+            <p><strong style={{color:C.black}}>5. การระงับบริการ</strong><br/>ธนาคารขอสงวนสิทธิ์ระงับบริการหากพบการกระทำที่ผิดเงื่อนไข</p>
+            <p><strong style={{color:C.black}}>6. การเก็บรักษาข้อมูล</strong><br/>ธนาคารจะเก็บรักษาข้อมูลของท่านตามพระราชบัญญัติคุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562</p>
+            <p style={{color:C.muted,fontSize:11}}>เวอร์ชัน 2.1 — อัปเดต 1 ม.ค. 2567</p>
+          </div>
+          <div style={{background:C.primaryLt,border:`1px solid ${C.primaryMid}`,borderRadius:8,padding:"10px 14px",marginBottom:14,fontSize:12,color:C.primaryDk}}>
+            📋 การกดปุ่ม "ยอมรับและดำเนินการต่อ" ถือว่าท่านได้อ่านและยอมรับข้อกำหนดและเงื่อนไขทั้งหมดแล้ว
+          </div>
+          <div style={{display:"flex",gap:10}}>
+            <BtnOutline onClick={()=>setWizStep(1)} style={{flex:1}}>← ย้อนกลับ</BtnOutline>
+            <BtnPrimary onClick={()=>setWizStep(3)} style={{flex:2}}>ยอมรับและดำเนินการต่อ →</BtnPrimary>
+          </div>
+        </>
+      );
+      case 3: return(
+        <>
+          <STitle sub="กรอกจำนวนผู้มีอำนาจลงนาม และดาวน์โหลดแบบฟอร์มเพื่อนำไปลงนามออฟไลน์">เอกสารแนบ</STitle>
+          <DraftBar step={3}/>
+          <div style={{background:C.white,borderRadius:12,border:`1.5px solid ${C.primary}`,padding:"18px 20px",marginBottom:14}}>
+            <div style={{fontWeight:800,fontSize:14,color:C.black,marginBottom:4}}>จำนวนผู้มีอำนาจลงนาม</div>
+            <div style={{fontSize:12,color:C.muted,marginBottom:12}}>ระบุจำนวนผู้มีอำนาจลงนามในแบบฟอร์มคำขอ (สูงสุด {MAX_SIGNATORIES} คน)</div>
+            <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+              <div style={{flex:1,minWidth:120}}>
+                <Inp label="" value={signatoryCount}
+                  onChange={e=>{const v=e.target.value.replace(/\D/g,"");if(v===""||Number(v)<=MAX_SIGNATORIES)setSignatoryCount(v);}}
+                  placeholder={`1 – ${MAX_SIGNATORIES}`} suffix="คน"/>
+              </div>
+              <div style={{display:"flex",gap:8,marginBottom:14}}>
+                {[1,2,3,4].map(n=>(
+                  <button key={n} onClick={()=>setSignatoryCount(String(n))} style={{width:42,height:42,borderRadius:8,border:`1.5px solid ${signatoryCount===String(n)?C.primary:C.border}`,background:signatoryCount===String(n)?C.primary:C.white,color:signatoryCount===String(n)?C.white:C.mid,fontWeight:700,fontSize:15,cursor:"pointer",fontFamily:font}}>{n}</button>
+                ))}
+              </div>
+            </div>
+            <SignatureBoxes count={signatoryCount}/>
+          </div>
+          <div style={{background:C.black,borderRadius:12,padding:"18px 20px",marginBottom:14,color:C.white}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+              <div>
+                <div style={{fontSize:10,color:"#AAA",fontWeight:700,marginBottom:3}}>ขั้นตอนที่ 1</div>
+                <div style={{fontSize:15,fontWeight:800}}>ดาวน์โหลดแบบฟอร์มคำขอใช้บริการ</div>
+                <div style={{fontSize:11,color:"#AAA",marginTop:2}}>PDF พร้อมช่องลายเซ็น {signatoryCount||"—"} ช่อง</div>
+              </div>
+              <button onClick={()=>setFD(true)} disabled={!signatoryCount||Number(signatoryCount)<1||Number(signatoryCount)>MAX_SIGNATORIES}
+                style={{background:(!signatoryCount||Number(signatoryCount)<1||Number(signatoryCount)>MAX_SIGNATORIES)?"#555":C.primary,color:C.white,border:"none",borderRadius:8,padding:"10px 18px",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:font,whiteSpace:"nowrap"}}>📄 Download</button>
+            </div>
+            {formDownloaded&&<div style={{marginTop:12,background:"rgba(255,255,255,0.1)",borderRadius:8,padding:"8px 12px",fontSize:12}}>
+              <span style={{color:C.accent}}>✓ </span>แบบฟอร์ม_FX_{signatoryCount}ลายเซ็น.pdf downloaded เรียบร้อย
+            </div>}
+          </div>
+          <div style={{border:`1px dashed ${C.border}`,borderRadius:10,padding:"14px 16px",marginBottom:16,background:"#FAFAFA"}}>
+            <div style={{fontSize:12,fontWeight:800,color:C.mid,marginBottom:8}}>ขั้นตอนที่ 2 — ดำเนินการออฟไลน์</div>
+            {["ผู้มีอำนาจลงนามในแบบฟอร์มที่ download (ครบทุกคน)","ประทับตราบริษัท","ส่งเอกสารมายังธนาคารตามช่องทางที่กำหนด"].map((t,i)=>(
+              <div key={i} style={{display:"flex",gap:10,marginBottom:6,alignItems:"flex-start"}}>
+                <div style={{width:20,height:20,borderRadius:"50%",background:C.primary,color:C.white,fontSize:9,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0,marginTop:1}}>{i+1}</div>
+                <span style={{fontSize:12,color:C.mid,lineHeight:1.6}}>{t}</span>
+              </div>
+            ))}
+          </div>
+          <div style={{display:"flex",gap:10}}>
+            <BtnOutline onClick={()=>setWizStep(2)} style={{flex:1}}>← ย้อนกลับ</BtnOutline>
+            <BtnPrimary onClick={()=>setWizStep(4)} style={{flex:2}} disabled={!formDownloaded}>
+              {formDownloaded?"ส่งคำขอ →":"กรุณา Download แบบฟอร์มก่อน"}
+            </BtnPrimary>
+          </div>
+        </>
+      );
+      case 4: return(
+        <div>
+          <div style={{background:C.primary,borderRadius:12,padding:"28px 24px",marginBottom:20,textAlign:"center",color:C.white}}>
+            <div style={{width:64,height:64,borderRadius:"50%",background:"rgba(255,255,255,0.2)",border:"2px solid rgba(255,255,255,0.5)",display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:32,marginBottom:12}}>✓</div>
+            <div style={{fontSize:20,fontWeight:800,marginBottom:6}}>ส่งคำขอใช้บริการสำเร็จ!</div>
+            <div style={{background:"rgba(0,0,0,0.2)",borderRadius:8,padding:"6px 16px",display:"inline-block",fontSize:13,fontWeight:700,letterSpacing:"1px"}}>FX-2024-005</div>
+            <div style={{fontSize:11,color:"rgba(255,255,255,0.75)",marginTop:8}}>เจ้าหน้าที่จะตรวจสอบเอกสารภายใน 3–5 วันทำการ</div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14,marginBottom:14}}>
+            <div style={{background:C.white,borderRadius:12,border:`1px solid ${C.border}`,padding:"16px 18px"}}>
+              <div style={{fontSize:11,fontWeight:700,color:C.muted,marginBottom:10}}>สรุปคำขอ</div>
+              {[["บริษัท",MOCK_COMPANY.nameEN],["รูปแบบ",userMode==="single"?"Single User":"Multiple User"],["ผู้ใช้งาน",`${users.length} คน`],["ผู้มีอำนาจลงนาม",`${signatoryCount} คน`]].map(([k,v])=>(
+                <div key={k} style={{display:"flex",justifyContent:"space-between",padding:"5px 0",borderBottom:`1px solid ${C.borderL}`,fontSize:12}}>
+                  <span style={{color:C.muted}}>{k}</span><span style={{fontWeight:700,color:C.black}}>{v}</span>
+                </div>
+              ))}
+            </div>
+            <div style={{background:C.primaryLt,borderRadius:12,border:`1px solid ${C.border}`,padding:"16px 18px"}}>
+              <div style={{fontSize:11,fontWeight:700,color:C.primary,marginBottom:10}}>ขั้นตอนถัดไป</div>
+              {["ส่งเอกสารที่ลงนามแล้วมายังธนาคาร","เจ้าหน้าที่ตรวจสอบเอกสาร","Approver พิจารณาอนุมัติ","ส่ง Email Invite ผู้ใช้งาน"].map((t,i)=>(
+                <div key={i} style={{display:"flex",gap:8,alignItems:"center",marginBottom:6}}>
+                  <div style={{width:18,height:18,borderRadius:"50%",background:C.primary,color:C.white,display:"flex",alignItems:"center",justifyContent:"center",fontSize:9,fontWeight:800,flexShrink:0}}>{i+1}</div>
+                  <span style={{fontSize:11,color:C.mid}}>{t}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            <BtnBlack onClick={()=>alert("📥 Download PDF สรุปคำขอ...")} style={{width:"100%"}}>📄 Download สรุปคำขอ</BtnBlack>
+            <BtnOutline onClick={()=>{DRAFT_STORE.draft=null;setStage(0);setWizStep(0);setSignatoryCount("");setFD(false);setJurId("");setOtp("");setUserMode("");setUsers([{...DEFAULT_USER}]);}} style={{width:"100%"}}>+ ยื่นคำขอใหม่</BtnOutline>
+          </div>
+        </div>
+      );
+      default:return null;
+    }
+  };
+
+  return(
+    <div style={{maxWidth:740,margin:"0 auto",padding:"28px 20px"}}>
+      <SavedToast show={showToast}/>
+      <WizHeader/>
+      <StepBar current={wizStep} total={WIZARD_STEPS.length} steps={WIZARD_STEPS}/>
+      <Card>{renderWizard()}</Card>
+    </div>
+  );
+}
+
+function SuperApp({onSwitchPortal}){
+  const [loggedIn,setLoggedIn]=useState(false);
+  const [selected,setSelected]=useState(null);
+  const [, forceUpdate]=useState(0);
+
+  if(!loggedIn) return <LoginScreen title="EXIM Super App" subtitle="ตัวแทนลูกค้า — เข้าสู่ระบบ" icon="📱" hint="กรอก email และรหัสผ่านอย่างน้อย 6 ตัวอักษร" fields={[{key:"email",label:"Email",type:"email",placeholder:"email@company.com",min:5},{key:"password",label:"รหัสผ่าน",type:"password",placeholder:"••••••••",min:6}]} onLogin={()=>setLoggedIn(true)}/>;
+
+  const SUBMITTED=[
+    {id:"FX-2024-005",company:MOCK_COMPANY.nameEN,submitted:"20 พ.ค. 2567 14:32",status:"pending_verify",isDraft:false,
+     timeline:[{label:"ส่งคำขอ",date:"20 พ.ค. 2567 14:32",done:true},{label:"เจ้าหน้าที่ตรวจสอบ",date:"รอดำเนินการ",done:false},{label:"Approver พิจารณา",date:"—",done:false},{label:"ส่ง Invite ผู้ใช้",date:"—",done:false}],reworkNote:null},
+    {id:"FX-2024-001",company:"Siam Trading Co., Ltd.",submitted:"10 พ.ค. 2567 11:00",status:"rework",isDraft:false,
+     timeline:[{label:"ส่งคำขอ",date:"10 พ.ค. 2567 11:00",done:true},{label:"เจ้าหน้าที่ตรวจสอบ",date:"12 พ.ค. 2567 14:00",done:true},{label:"Approver พิจารณา",date:"14 พ.ค. 2567 16:00",done:true},{label:"ส่ง Invite ผู้ใช้",date:"—",done:false}],
+     reworkNote:"ลายเซ็นผู้มีอำนาจไม่ตรงกับตัวอย่างในระบบ กรุณาส่งเอกสารมาใหม่"},
+    {id:"FX-2023-088",company:"Bangkok Foods Export Ltd.",submitted:"5 มี.ค. 2567 09:00",status:"approved",isDraft:false,
+     timeline:[{label:"ส่งคำขอ",date:"5 มี.ค. 2567 09:00",done:true},{label:"เจ้าหน้าที่ตรวจสอบ",date:"6 มี.ค. 2567 10:30",done:true},{label:"Approver พิจารณา",date:"7 มี.ค. 2567 14:00",done:true},{label:"ส่ง Invite ผู้ใช้",date:"7 มี.ค. 2567 14:05",done:true}],reworkNote:null},
+  ];
+
+  const draft=DRAFT_STORE.draft;
+  const allItems=draft?[{...draft,isDraft:true},...SUBMITTED]:SUBMITTED;
+
+  if(selected){
+    if(selected.isDraft){
+      const draftStepLabel=["รูปแบบผู้ใช้","ข้อมูลผู้ใช้งาน","ข้อกำหนด","เอกสารแนบ"];
+      return(
+        <div style={{maxWidth:640,margin:"0 auto",padding:"28px 20px"}}>
+          <button onClick={()=>setSelected(null)} style={{background:"none",border:"none",color:C.primary,cursor:"pointer",fontSize:13,fontWeight:700,fontFamily:font,padding:0,marginBottom:14}}>← กลับ</button>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:16}}>
+            <div><h2 style={{margin:0,fontSize:17,fontWeight:800}}>{selected.company}</h2><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>{selected.id} · {selected.submitted}</p></div>
+            <Badge status="draft"/>
+          </div>
+          <div style={{background:C.draftBg,border:`1.5px solid ${C.draftBorder}`,borderRadius:12,padding:"18px 20px",marginBottom:16}}>
+            <div style={{fontWeight:800,fontSize:14,color:C.draftText,marginBottom:10}}>💾 แบบร่างที่บันทึกไว้</div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,fontSize:12}}>
+              {[["รูปแบบ",selected.userMode==="single"?"Single User":selected.userMode==="multiple"?"Multiple User":"—"],
+                ["ผู้ใช้งานที่กรอก",`${(selected.users||[]).length} คน`],
+                ["หยุดที่ขั้นตอน",draftStepLabel[selected.wizStep]||"—"],
+                ["จำนวนลายเซ็น",selected.signatoryCount?`${selected.signatoryCount} คน`:"—"]].map(([k,v])=>(
+                <div key={k} style={{background:C.white,borderRadius:8,padding:"8px 12px"}}>
+                  <div style={{fontSize:10,color:C.muted,fontWeight:600}}>{k}</div>
+                  <div style={{fontSize:13,fontWeight:700,color:C.draftText,marginTop:2}}>{v}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <Card>
+            <div style={{fontWeight:700,fontSize:12,color:C.primary,marginBottom:14}}>📋 ความคืบหน้าการกรอกข้อมูล</div>
+            <div style={{display:"flex",gap:0}}>
+              {WIZARD_STEPS.slice(0,-1).map((s,i)=>{
+                const done=i<(selected.wizStep||0);
+                const active=i===(selected.wizStep||0);
+                return(
+                  <div key={i} style={{flex:1,textAlign:"center"}}>
+                    <div style={{width:"100%",height:4,background:done?C.primary:C.borderL,marginBottom:8,position:"relative"}}>
+                      {active&&<div style={{position:"absolute",right:0,top:-2,width:8,height:8,borderRadius:"50%",background:C.primary}}/>}
+                    </div>
+                    <div style={{fontSize:9,color:done?C.primary:active?C.black:C.muted,fontWeight:done||active?700:400}}>{s}</div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+          <BtnPrimary onClick={()=>{onSwitchPortal("customer");}} style={{width:"100%",fontSize:15,padding:"14px"}}>
+            ✏️ กรอกต่อจากที่ค้างไว้ →
+          </BtnPrimary>
+          <div style={{textAlign:"center",marginTop:10}}>
+            <button onClick={()=>{DRAFT_STORE.draft=null;forceUpdate(n=>n+1);setSelected(null);}} style={{background:"none",border:"none",color:C.danger,cursor:"pointer",fontSize:12,fontWeight:700,fontFamily:font}}>🗑 ลบแบบร่างนี้</button>
+          </div>
+        </div>
+      );
+    }
+    const activeStep=selected.timeline.filter(t=>t.done).length;
+    return(
+      <div style={{maxWidth:640,margin:"0 auto",padding:"28px 20px"}}>
+        <button onClick={()=>setSelected(null)} style={{background:"none",border:"none",color:C.primary,cursor:"pointer",fontSize:13,fontWeight:700,fontFamily:font,padding:0,marginBottom:14}}>← กลับ</button>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:16}}>
+          <div><h2 style={{margin:0,fontSize:17,fontWeight:800}}>{selected.company}</h2><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>{selected.id} · {selected.submitted}</p></div>
+          <Badge status={selected.status}/>
+        </div>
+        {selected.reworkNote&&<div style={{background:C.dangerBg,border:`1.5px solid #F0A0A0`,borderRadius:10,padding:"14px 16px",marginBottom:14}}><div style={{fontWeight:800,color:C.danger,marginBottom:4}}>⚠️ ธนาคารขอให้แก้ไขเพิ่มเติม</div><div style={{fontSize:13,color:C.mid}}>{selected.reworkNote}</div></div>}
+        <Card>
+          <div style={{fontWeight:700,fontSize:12,color:C.primary,marginBottom:14}}>📍 สถานะความคืบหน้า</div>
+          <div style={{position:"relative",paddingLeft:32}}>
+            <div style={{position:"absolute",left:10,top:10,bottom:10,width:2,background:C.borderL}}/>
+            {selected.timeline.map((t,i)=>{const isActive=i===activeStep&&selected.status!=="approved";return(
+              <div key={i} style={{position:"relative",paddingBottom:20}}>
+                <div style={{position:"absolute",left:-28,top:0,width:20,height:20,borderRadius:"50%",zIndex:1,background:t.done?C.primary:isActive?C.black:C.borderL,display:"flex",alignItems:"center",justifyContent:"center",fontSize:9,color:t.done||isActive?C.white:C.muted,fontWeight:700}}>{t.done?"✓":isActive?"⏳":i+1}</div>
+                <div><div style={{fontSize:13,fontWeight:t.done||isActive?700:500,color:t.done?C.black:isActive?C.primary:C.muted}}>{t.label}</div><div style={{fontSize:11,color:t.done?C.primary:C.muted}}>{t.date}</div></div>
+              </div>
+            );})}
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  return(
+    <div style={{maxWidth:640,margin:"0 auto",padding:"28px 20px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+        <div><h1 style={{margin:0,fontSize:20,fontWeight:800}}>สวัสดี, คุณสมชาย 👋</h1><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>{MOCK_COMPANY.nameEN}</p></div>
+        <button onClick={()=>setLoggedIn(false)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 12px",fontSize:11,color:C.mid,cursor:"pointer",fontFamily:font}}>ออกจากระบบ</button>
+      </div>
+      {draft&&(
+        <div style={{background:C.draftBg,border:`1.5px solid ${C.draftBorder}`,borderRadius:10,padding:"12px 16px",marginBottom:14,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div>
+            <div style={{fontWeight:800,color:C.draftText,fontSize:13}}>💾 มีแบบร่างที่บันทึกไว้</div>
+            <div style={{fontSize:11,color:C.mid,marginTop:2}}>หยุดที่ขั้นตอน: {WIZARD_STEPS[draft.wizStep]||"—"}</div>
+          </div>
+          <BtnPrimary onClick={()=>setSelected({...draft,isDraft:true})} style={{padding:"8px 16px",fontSize:12}}>ดูแบบร่าง →</BtnPrimary>
+        </div>
+      )}
+      {allItems.map(txn=>(
+        <div key={txn.id} onClick={()=>setSelected(txn)} style={{background:txn.isDraft?C.draftBg:C.white,borderRadius:12,border:`1.5px solid ${txn.isDraft?C.draftBorder:txn.status==="rework"?"#F0A0A0":C.border}`,padding:"14px 16px",marginBottom:10,cursor:"pointer"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div style={{flex:1}}>
+              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:3}}>
+                <span style={{fontWeight:800,fontSize:14}}>{txn.company}</span>
+                <Badge status={txn.isDraft?"draft":txn.status}/>
+              </div>
+              <div style={{fontSize:11,color:C.muted}}>{txn.id} · {txn.submitted}</div>
+              {txn.isDraft&&<div style={{marginTop:5,fontSize:11,color:C.draftText,fontWeight:600}}>✏️ กรอกค้างไว้ที่ขั้นตอน: {WIZARD_STEPS[txn.wizStep]}</div>}
+              {txn.reworkNote&&<div style={{marginTop:7,fontSize:11,color:C.danger,fontWeight:600,background:C.dangerBg,borderRadius:6,padding:"3px 8px",display:"inline-block"}}>⚠️ {txn.reworkNote.slice(0,48)}…</div>}
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:3,marginLeft:12}}>
+              {!txn.isDraft&&txn.timeline.map((t,i)=><div key={i} style={{width:7,height:7,borderRadius:"50%",background:t.done?C.primary:C.borderL}}/>)}
+              <span style={{color:C.primary,fontSize:16,marginLeft:4}}>›</span>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const MOCK_ADMIN_APPS=[
+  {id:"FX-2024-005",company:"Siam Trading Co., Ltd.",juristicId:"0105565012345",submitted:"20 พ.ค. 2567",mode:"Multiple User",status:"pending_verify",limit:"100,000",currency:"USD",userList:[{name:"นางสาวสุดา รักงาน",nameEN:"Suda Rakngarn",idNo:"1234567890123",position:"ผู้จัดการฝ่ายการเงิน",email:"suda@st.com",role:"Maker",limit:"50,000"},{name:"นายพิชัย ดีใจ",nameEN:"Pichai Deejai",idNo:"2345678901234",position:"ผู้ช่วยผู้จัดการ",email:"pichai@st.com",role:"Checker",limit:"100,000"},{name:"นางสาวปาริชาต สวยงาม",nameEN:"Parichat Suangam",idNo:"3456789012345",position:"ผู้อำนวยการการเงิน",email:"pat@st.com",role:"Approver",limit:"100,000"}]},
+  {id:"FX-2024-003",company:"AsiaTech International Co., Ltd.",juristicId:"0105555034567",submitted:"18 พ.ค. 2567",mode:"Multiple User",status:"pending_approve",limit:"200,000",currency:"USD",userList:[{name:"นายอนุชา ทำงานดี",nameEN:"Anucha Tumngandee",idNo:"4567890123456",position:"นักวิเคราะห์การเงิน",email:"anucha@at.com",role:"Maker",limit:"50,000"},{name:"นางสาวรัตนา ขยัน",nameEN:"Rattana Khayan",idNo:"5678901234567",position:"ผู้ช่วยผู้จัดการ",email:"rat@at.com",role:"Checker",limit:"100,000"}]},
+  {id:"FX-2023-088",company:"Bangkok Foods Export Ltd.",juristicId:"0105534012890",submitted:"5 มี.ค. 2567",mode:"Single User",status:"approved",limit:"75,000",currency:"USD",userList:[{name:"นางปราณี รักดี",nameEN:"Pranee Rakdee",idNo:"6789012345678",position:"กรรมการผู้จัดการ",email:"pranee@bkf.com",role:"Maker",limit:"75,000"}]},
+];
+function AdminPortal(){
+  const [loggedIn,setLoggedIn]=useState(false);
+  const [selected,setSelected]=useState(null);
+  const [sanctionDone,setSanction]=useState(false);
+  const [sent,setSent]=useState(false);
+  if(!loggedIn) return <LoginScreen title="Admin Portal" subtitle="เจ้าหน้าที่ธุรกิจธนกิจ" icon="🛡" hint="Username=admin001 / Password ≥ 6 ตัวอักษร" fields={[{key:"username",label:"Username",placeholder:"admin001",min:3},{key:"password",label:"Password",type:"password",placeholder:"••••••••",min:6}]} onLogin={()=>setLoggedIn(true)}/>;
+  if(selected) return(
+    <div style={{maxWidth:820,margin:"0 auto",padding:"28px 20px"}}>
+      <button onClick={()=>{setSelected(null);setSanction(false);setSent(false);}} style={{background:"none",border:"none",color:C.primary,cursor:"pointer",fontSize:13,fontWeight:700,fontFamily:font,padding:0,marginBottom:14}}>← กลับรายการ</button>
+      <div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}><div><h2 style={{margin:0}}>{selected.company}</h2><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>{selected.id}</p></div><Badge status={selected.status}/></div>
+      <Card style={{padding:0,overflow:"hidden"}}>
+        <div style={{padding:"12px 18px",borderBottom:`1px solid ${C.border}`,fontWeight:700,fontSize:13,color:C.primary}}>👥 รายชื่อผู้ใช้งาน</div>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+          <thead><tr style={{background:C.bg}}>{["#","ชื่อ (ไทย)","Name (EN)","เลขบัตร","ตำแหน่ง","Role","วงเงิน"].map(h=><th key={h} style={{padding:"8px 12px",textAlign:"left",fontSize:10,fontWeight:700,color:C.muted}}>{h}</th>)}</tr></thead>
+          <tbody>{selected.userList.map((u,i)=><tr key={i} style={{borderBottom:`1px solid ${C.borderL}`}}><td style={{padding:"9px 12px",color:C.muted}}>{i+1}</td><td style={{padding:"9px 12px",fontWeight:600}}>{u.name}</td><td style={{padding:"9px 12px",color:C.mid}}>{u.nameEN}</td><td style={{padding:"9px 12px",color:C.mid,fontFamily:"monospace",fontSize:11}}>{u.idNo}</td><td style={{padding:"9px 12px",color:C.mid}}>{u.position}</td><td style={{padding:"9px 12px"}}><RoleBadge role={u.role}/></td><td style={{padding:"9px 12px",fontWeight:600}}>{u.limit} USD</td></tr>)}</tbody>
+        </table>
+      </Card>
+      <Card style={{border:`1.5px solid ${sanctionDone?"#9ADB9A":C.border}`}}>
+        <div style={{fontWeight:700,fontSize:13,color:C.primary,marginBottom:6}}>🔍 ตรวจสอบ Sanction List</div>
+        {sanctionDone?<div style={{background:C.successBg,borderRadius:8,padding:"10px 12px",fontSize:13,color:C.success,fontWeight:700}}>✅ ไม่พบรายการที่ถูก Sanction</div>:<BtnPrimary onClick={()=>setSanction(true)}>🔍 ตรวจสอบ Sanction</BtnPrimary>}
+      </Card>
+      {!sent?<div style={{display:"flex",gap:10}}><button onClick={()=>alert("↩ Rework")} style={{flex:1,background:C.dangerBg,color:C.danger,border:`1.5px solid ${C.danger}`,borderRadius:8,padding:"12px",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:font}}>↩ ส่งกลับ</button><BtnPrimary onClick={()=>{if(!sanctionDone){alert("⚠️ ตรวจสอบ Sanction ก่อน");return;}setSent(true);}} style={{flex:2}}>ส่งต่อ Approver →</BtnPrimary></div>:<div style={{background:C.successBg,borderRadius:10,padding:"18px",textAlign:"center",color:C.success}}><div style={{fontSize:32,marginBottom:6}}>✅</div><div style={{fontWeight:800}}>ส่งต่อ Approver เรียบร้อย</div></div>}
+    </div>
+  );
+  return(
+    <div style={{maxWidth:820,margin:"0 auto",padding:"28px 20px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}><div><h1 style={{margin:0,fontSize:20,fontWeight:800}}>Admin Portal</h1><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>เจ้าหน้าที่ธุรกิจธนกิจ</p></div><button onClick={()=>setLoggedIn(false)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 12px",fontSize:11,color:C.mid,cursor:"pointer",fontFamily:font}}>ออกจากระบบ</button></div>
+      <Card style={{padding:0,overflow:"hidden"}}>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+          <thead><tr style={{background:C.bg}}>{["หมายเลข","บริษัท","วันที่","รูปแบบ","สถานะ",""].map(h=><th key={h} style={{padding:"9px 14px",textAlign:"left",fontSize:10,fontWeight:700,color:C.muted}}>{h}</th>)}</tr></thead>
+          <tbody>{MOCK_ADMIN_APPS.map((a,i)=><tr key={a.id} style={{borderBottom:`1px solid ${C.borderL}`,background:i%2===0?C.white:"#FAFAFA"}}><td style={{padding:"10px 14px",fontWeight:700,color:C.primary}}>{a.id}</td><td style={{padding:"10px 14px",fontWeight:600}}>{a.company}</td><td style={{padding:"10px 14px",color:C.muted}}>{a.submitted}</td><td style={{padding:"10px 14px"}}><span style={{background:a.mode==="Multiple User"?C.infoBg:C.borderL,color:a.mode==="Multiple User"?C.infoText:C.mid,fontSize:10,fontWeight:700,padding:"2px 8px",borderRadius:20}}>{a.mode}</span></td><td style={{padding:"10px 14px"}}><Badge status={a.status}/></td><td style={{padding:"10px 14px"}}>{a.status==="pending_verify"&&<button onClick={()=>setSelected(a)} style={{background:C.primary,color:C.white,border:"none",borderRadius:6,padding:"6px 12px",fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:font}}>ตรวจสอบ →</button>}{a.status==="pending_approve"&&<span style={{fontSize:11,color:C.muted}}>รอ Approver</span>}{a.status==="approved"&&<button onClick={()=>setSelected(a)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:6,padding:"6px 10px",fontSize:11,color:C.mid,cursor:"pointer",fontFamily:font}}>ดูรายละเอียด</button>}</td></tr>)}</tbody>
+        </table>
+      </Card>
+    </div>
+  );
+}
+
+function ApproverPortal(){
+  const [loggedIn,setLoggedIn]=useState(false);
+  const [selected,setSelected]=useState(null);
+  const [reworkNote,setReworkNote]=useState("");
+  const [showRework,setShowRework]=useState(false);
+  const [done,setDone]=useState(null);
+  if(!loggedIn) return <LoginScreen title="Approver Portal" subtitle="ผู้มีอำนาจอนุมัติ" icon="✅" hint="กรอก email และรหัสผ่านอย่างน้อย 6 ตัวอักษร" fields={[{key:"email",label:"Email",type:"email",placeholder:"approver@exim.go.th",min:5},{key:"password",label:"Password",type:"password",placeholder:"••••••••",min:6}]} onLogin={()=>setLoggedIn(true)}/>;
+  const queue=MOCK_ADMIN_APPS.filter(a=>a.status==="pending_approve");
+  if(selected) return(
+    <div style={{maxWidth:700,margin:"0 auto",padding:"28px 20px"}}>
+      <button onClick={()=>{setSelected(null);setDone(null);setShowRework(false);}} style={{background:"none",border:"none",color:C.primary,cursor:"pointer",fontSize:13,fontWeight:700,fontFamily:font,padding:0,marginBottom:14}}>← กลับ</button>
+      <div style={{display:"flex",justifyContent:"space-between",marginBottom:16}}><div><h2 style={{margin:0}}>{selected.company}</h2><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>{selected.id}</p></div><Badge status={selected.status}/></div>
+      <Card>{selected.userList.map((u,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 0",borderBottom:`1px solid ${C.borderL}`}}><div><div style={{fontSize:13,fontWeight:600}}>{u.name} <span style={{fontSize:11,color:C.muted}}>/ {u.nameEN}</span></div><div style={{fontSize:11,color:C.muted}}>{u.email} · {u.position}</div></div><div style={{display:"flex",gap:6}}><RoleBadge role={u.role}/><span style={{fontSize:11,color:C.mid}}>{u.limit} USD</span></div></div>)}</Card>
+      {done==="approved"&&<div style={{background:C.successBg,borderRadius:12,padding:"22px",textAlign:"center",color:C.success}}><div style={{fontSize:40,marginBottom:6}}>✅</div><div style={{fontWeight:800,fontSize:15}}>อนุมัติเรียบร้อย!</div></div>}
+      {done==="rework"&&<div style={{background:C.dangerBg,borderRadius:12,padding:"22px",textAlign:"center",color:C.danger}}><div style={{fontSize:40,marginBottom:6}}>↩</div><div style={{fontWeight:800,fontSize:15}}>ส่งกลับตัวแทนแล้ว</div></div>}
+      {!done&&(showRework?<Card style={{border:`1.5px solid ${C.danger}`}}><div style={{fontWeight:700,color:C.danger,marginBottom:10}}>↩ ส่งกลับ (Rework)</div><textarea value={reworkNote} onChange={e=>setReworkNote(e.target.value)} placeholder="ระบุสิ่งที่ต้องการให้แก้ไข..." style={{width:"100%",height:90,padding:"10px 12px",borderRadius:8,border:`1.5px solid ${C.border}`,fontSize:13,fontFamily:font,resize:"none",boxSizing:"border-box",marginBottom:10}}/><div style={{display:"flex",gap:10}}><BtnOutline onClick={()=>setShowRework(false)} style={{flex:1}}>ยกเลิก</BtnOutline><button onClick={()=>setDone("rework")} style={{flex:2,background:C.danger,color:C.white,border:"none",borderRadius:8,padding:"11px",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:font}}>ยืนยันส่งกลับ</button></div></Card>:<div style={{display:"flex",gap:10}}><button onClick={()=>setShowRework(true)} style={{flex:1,background:C.dangerBg,color:C.danger,border:`1.5px solid ${C.danger}`,borderRadius:8,padding:"12px",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:font}}>↩ Rework</button><BtnPrimary onClick={()=>setDone("approved")} style={{flex:2}}>✅ อนุมัติคำขอ</BtnPrimary></div>)}
+    </div>
+  );
+  return(
+    <div style={{maxWidth:680,margin:"0 auto",padding:"28px 20px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}><div><h1 style={{margin:0,fontSize:20,fontWeight:800}}>Approver Portal</h1><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>ตรวจสอบและอนุมัติคำขอ</p></div><button onClick={()=>setLoggedIn(false)} style={{background:"none",border:`1px solid ${C.border}`,borderRadius:8,padding:"6px 12px",fontSize:11,color:C.mid,cursor:"pointer",fontFamily:font}}>ออกจากระบบ</button></div>
+      {queue.length===0?<Card style={{textAlign:"center",padding:"40px"}}><div style={{fontSize:40,marginBottom:10}}>🎉</div><div style={{fontWeight:700,color:C.mid}}>ไม่มีรายการรออนุมัติ</div></Card>:<><div style={{background:C.primaryLt,border:`1px solid ${C.primaryMid}`,borderRadius:10,padding:"11px 14px",marginBottom:12,fontSize:12,color:C.primaryDk}}>🔔 มีคำขอรออนุมัติ {queue.length} รายการ</div>{queue.map(a=><div key={a.id} onClick={()=>setSelected(a)} style={{background:C.white,borderRadius:12,border:`1px solid ${C.border}`,padding:"16px 18px",marginBottom:10,cursor:"pointer"}}><div style={{display:"flex",justifyContent:"space-between"}}><div><div style={{fontWeight:700,fontSize:14}}>{a.company}</div><div style={{fontSize:11,color:C.muted}}>{a.id} · {a.submitted}</div></div><div style={{display:"flex",alignItems:"center",gap:8}}><Badge status={a.status}/><span style={{color:C.primary,fontSize:18}}>→</span></div></div></div>)}</>}
+    </div>
+  );
+}
+
+function UserEnrollment(){
+  const [step,setStep]=useState(0);
+  const [otp,setOtp]=useState("");
+  const [phone,setPhone]=useState("");
+  const invite={email:"suda@siamtrading.com",company:MOCK_COMPANY.nameEN,role:"Maker"};
+  return(
+    <div style={{maxWidth:440,margin:"0 auto",padding:"28px 20px"}}>
+      <div style={{background:C.black,borderRadius:12,padding:"18px 22px",marginBottom:20,color:C.white,textAlign:"center"}}>
+        <div style={{fontSize:32,marginBottom:6}}>🔗</div>
+        <div style={{fontSize:18,fontWeight:800}}>เชิญเข้าใช้งาน EXIM FX</div>
+        <div style={{fontSize:11,color:"#AAA",marginTop:3}}>{invite.company}</div>
+        <div style={{marginTop:8}}><RoleBadge role={invite.role}/></div>
+      </div>
+      <StepBar current={step} total={4} steps={["Email","OTP","ข้อมูลติดต่อ","สำเร็จ"]}/>
+      <Card>
+        {step===0&&<><STitle sub="Email นี้ได้รับเชิญเข้าใช้งาน">ยืนยัน Email</STitle><div style={{background:C.primaryLt,borderRadius:8,padding:"12px 14px",marginBottom:14}}><div style={{fontSize:10,color:C.mid,fontWeight:700}}>EMAIL</div><div style={{fontSize:16,fontWeight:800,color:C.primary,marginTop:2}}>{invite.email}</div></div><BtnPrimary onClick={()=>setStep(1)} style={{width:"100%"}}>ส่ง OTP →</BtnPrimary></>}
+        {step===1&&<><STitle sub={`OTP ส่งไปยัง ${invite.email}`}>ยืนยัน OTP</STitle><OtpInput value={otp} onChange={setOtp}/><div style={{background:C.primaryLt,border:`1px solid ${C.primaryMid}`,borderRadius:8,padding:"9px 12px",marginBottom:12,fontSize:12,color:C.primaryDk}}>💡 กรอก OTP ใดก็ได้ 6 หลัก</div><BtnPrimary onClick={()=>setStep(2)} style={{width:"100%"}} disabled={otp.replace(/\s/g,"").length<6}>ยืนยัน →</BtnPrimary></>}
+        {step===2&&<><STitle sub="กรอกเบอร์โทรสำหรับรับ OTP">ข้อมูลติดต่อ</STitle><Inp label="เบอร์โทรศัพท์มือถือ" value={phone} onChange={e=>setPhone(e.target.value.replace(/\D/g,"").slice(0,10))} placeholder="08X-XXX-XXXX" required/><BtnPrimary onClick={()=>setStep(3)} style={{width:"100%"}} disabled={phone.length<10}>ยืนยันข้อมูล →</BtnPrimary></>}
+        {step===3&&<div style={{textAlign:"center",padding:"12px 0"}}><div style={{width:64,height:64,borderRadius:"50%",background:C.successBg,display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:30,marginBottom:12}}>🎊</div><h2 style={{color:C.success,margin:"0 0 6px"}}>ลงทะเบียนสำเร็จ!</h2><p style={{color:C.mid,fontSize:13,marginBottom:16}}>Role: <strong style={{color:C.primary}}>{invite.role}</strong></p><BtnPrimary onClick={()=>alert("→ Sub App")} style={{width:"100%"}}>เข้าใช้งาน Sub App →</BtnPrimary></div>}
+      </Card>
+    </div>
+  );
+}
+
+function SubApp(){
+  const [tab,setTab]=useState("dashboard");
+  const tabs=[{id:"dashboard",label:"Dashboard"},{id:"create",label:"จอง Forward"},{id:"history",label:"ประวัติ"}];
+  const rates=[{pair:"USD/THB",buy:"35.42",sell:"35.78",d:"+0.12"},{pair:"EUR/THB",buy:"38.65",sell:"39.05",d:"-0.08"},{pair:"JPY/THB",buy:"0.2341",sell:"0.2380",d:"+0.003"},{pair:"GBP/THB",buy:"44.20",sell:"44.80",d:"+0.30"}];
+  const txns=[{id:"FWD-001",type:"Forward Buy",amt:"50,000",curr:"USD",mat:"20 ส.ค. 67",rate:"35.62",st:"active"},{id:"FWD-002",type:"Forward Sell",amt:"30,000",curr:"EUR",mat:"15 ก.ค. 67",rate:"38.90",st:"pending"},{id:"FWD-003",type:"Forward Buy",amt:"100,000",curr:"USD",mat:"5 มิ.ย. 67",rate:"35.45",st:"matured"}];
+  return(
+    <div style={{maxWidth:860,margin:"0 auto",padding:"28px 20px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+        <div><h1 style={{margin:0,fontSize:20,fontWeight:800}}>สวัสดี, คุณสุดา 👋</h1><p style={{margin:"3px 0 0",color:C.muted,fontSize:12}}>{MOCK_COMPANY.nameEN} · <strong style={{color:C.primary}}>Maker</strong></p></div>
+        <div style={{background:C.successBg,borderRadius:20,padding:"5px 12px",display:"flex",alignItems:"center",gap:6}}><div style={{width:7,height:7,borderRadius:"50%",background:C.success}}/><span style={{fontSize:11,fontWeight:700,color:C.success}}>พร้อมใช้งาน</span></div>
+      </div>
+      <div style={{display:"flex",gap:4,background:C.white,borderRadius:10,padding:5,border:`1px solid ${C.border}`,marginBottom:18}}>{tabs.map(t=><button key={t.id} onClick={()=>setTab(t.id)} style={{flex:1,padding:"8px",background:tab===t.id?C.black:"transparent",color:tab===t.id?C.white:C.mid,border:"none",borderRadius:7,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:font}}>{t.label}</button>)}</div>
+      {tab==="dashboard"&&<><div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:16}}>{[{l:"Active",v:"2",u:"รายการ",c:C.infoText,bg:C.infoBg},{l:"รอยืนยัน",v:"1",u:"รายการ",c:C.warning,bg:C.warningBg},{l:"วงเงินคงเหลือ",v:"50,000",u:"USD",c:C.success,bg:C.successBg}].map(s=><div key={s.l} style={{background:s.bg,borderRadius:10,padding:"14px 16px"}}><div style={{fontSize:10,color:s.c,fontWeight:700}}>{s.l}</div><div style={{fontSize:24,fontWeight:800,color:s.c}}>{s.v}</div><div style={{fontSize:10,color:s.c,opacity:0.8}}>{s.u}</div></div>)}</div><Card><div style={{fontWeight:700,fontSize:12,color:C.primary,marginBottom:10}}>💱 อัตราแลกเปลี่ยน</div><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>{rates.map(r=><div key={r.pair} style={{background:C.bg,borderRadius:8,padding:"10px 12px",display:"flex",justifyContent:"space-between"}}><div><div style={{fontWeight:700,fontSize:13}}>{r.pair}</div><div style={{fontSize:10,color:C.muted}}>ซื้อ {r.buy} | ขาย {r.sell}</div></div><span style={{fontSize:12,fontWeight:700,color:r.d.startsWith("+")?C.success:C.danger}}>{r.d}</span></div>)}</div></Card></>}
+      {tab==="create"&&<Card><STitle sub="จอง Forward Contract ใหม่">จองรายการ</STitle><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}><Sel label="ประเภท" value="buy" onChange={()=>{}} options={[{value:"buy",label:"Forward Buy"},{value:"sell",label:"Forward Sell"}]}/><Sel label="สกุลเงิน" value="USD" onChange={()=>{}} options={["USD","EUR","JPY","GBP"]}/><Inp label="จำนวนเงิน" value="" placeholder="50,000" suffix="USD" onChange={()=>{}}/><Inp label="วันครบกำหนด" value="" placeholder="วว/ดด/ปปปป" onChange={()=>{}}/></div><BtnPrimary onClick={()=>alert("📨 ส่งรายการให้ Checker")} style={{width:"100%",marginTop:4}}>ส่งรายการ →</BtnPrimary></Card>}
+      {tab==="history"&&<Card style={{padding:0,overflow:"hidden"}}><div style={{padding:"12px 16px",borderBottom:`1px solid ${C.border}`,fontWeight:700,fontSize:13}}>ประวัติรายการ</div><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}><thead><tr style={{background:C.bg}}>{["ID","ประเภท","จำนวน","ครบกำหนด","Rate","สถานะ"].map(h=><th key={h} style={{padding:"9px 12px",textAlign:"left",fontSize:10,fontWeight:700,color:C.muted}}>{h}</th>)}</tr></thead><tbody>{txns.map((tx,i)=><tr key={tx.id} style={{borderBottom:`1px solid ${C.borderL}`,background:i%2===0?C.white:"#FAFAFA"}}><td style={{padding:"9px 12px",fontWeight:700,color:C.primary}}>{tx.id}</td><td style={{padding:"9px 12px"}}>{tx.type}</td><td style={{padding:"9px 12px"}}>{tx.amt} {tx.curr}</td><td style={{padding:"9px 12px",color:C.muted}}>{tx.mat}</td><td style={{padding:"9px 12px"}}>{tx.rate}</td><td style={{padding:"9px 12px"}}><Badge status={tx.st==="active"?"pending_verify":tx.st==="pending"?"pending_approve":"approved"}/></td></tr>)}</tbody></table></Card>}
+    </div>
+  );
+}
+
+function App(){
+  const [portal,setPortal]=useState("customer");
+  return(
+    <div style={{fontFamily:font,background:C.bg,minHeight:"100vh",color:C.black}}>
+      <TopNav active={portal} onSwitch={setPortal}/>
+      {portal==="customer"&&<CustomerPortal onSwitchPortal={setPortal}/>}
+      {portal==="superapp"&&<SuperApp onSwitchPortal={setPortal}/>}
+      {portal==="admin"&&<AdminPortal/>}
+      {portal==="approver"&&<ApproverPortal/>}
+      {portal==="user"&&<UserEnrollment/>}
+      {portal==="subapp"&&<SubApp/>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
